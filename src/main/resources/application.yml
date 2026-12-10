@@ -1,0 +1,43 @@
+server:
+  port: 8085
+
+spring:
+  application:
+    name: fno-preopen-trader
+  jackson:
+    default-property-inclusion: always
+  datasource:
+    url: jdbc:h2:file:${nse.data-dir}/db/fno
+    username: sa
+    password: ""
+  sql:
+    init:
+      mode: always
+
+nse:
+  base-url: https://www.nseindia.in
+  data-dir: ./data
+  zone: Asia/Kolkata
+  # run pre-open / shortlist / catch-up captures once when the application starts
+  startup-capture: true
+  # scheduled jobs (cron jobs are in IST, Mon-Fri)
+  scheduler-enabled: true
+  request-delay-ms: 400
+  # strategy / analysis tuning
+  shortlist-size: 15
+  min-gap-pct: 0.30
+  sustain-ratio: 0.80
+  min-stop-pct: 0.25
+  reversal-candles: 1
+  square-off-time: "15:15"
+  # history database / prediction
+  archive-url: https://nsearchives.nseindia.com
+  backfill-days: 400
+  # picks and option paper-trading
+  picks-count: 5
+  target-r: 1.5
+  iv-default: 0.30
+  risk-free: 0.07
+  # automatic paper trades (top picks at 09:16 / 09:20, real NSE option prices, no real orders)
+  auto-paper-enabled: true
+  auto-paper-lots: 1

@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>F&amp;O Pre-Open Trader</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">F&amp;O <span>Pre-Open</span> Trader</div>
+  <nav id="tabs">
+    <button data-tab="picks" class="active">Today's Picks</button>
+    <button data-tab="dashboard">Dashboard</button>
+    <button data-tab="preopen">Pre-Open</button>
+    <button data-tab="movers">Gainers / Losers</button>
+    <button data-tab="setups">Trade Setups</button>
+    <button data-tab="paper">Paper Trading</button>
+    <button data-tab="auto">Auto Paper-Trader</button>
+    <button data-tab="analysis">Stayed High / Low</button>
+    <button data-tab="study">Study &amp; Prediction</button>
+    <button data-tab="history">History</button>
+  </nav>
+  <div class="topright">
+    <label>Trading day
+      <select id="dateSelect"></select>
+    </label>
+    <span id="clock" class="clock"></span>
+  </div>
+</header>
+
+<main>
+  <section id="tab-picks" class="tab active"></section>
+  <section id="tab-dashboard" class="tab"></section>
+  <section id="tab-preopen" class="tab"></section>
+  <section id="tab-movers" class="tab"></section>
+  <section id="tab-setups" class="tab"></section>
+  <section id="tab-paper" class="tab"></section>
+  <section id="tab-auto" class="tab"></section>
+  <section id="tab-analysis" class="tab"></section>
+  <section id="tab-study" class="tab"></section>
+  <section id="tab-history" class="tab"></section>
+</main>
+
+<div id="modal" class="modal hidden">
+  <div class="modal-body">
+    <button id="modalClose" class="close">&times;</button>
+    <div id="modalContent"></div>
+  </div>
+</div>
+<div id="toast" class="toast hidden"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
