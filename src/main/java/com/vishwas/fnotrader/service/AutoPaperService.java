@@ -40,7 +40,7 @@ public class AutoPaperService {
     public record DayPnl(String date, int trades, int wins, double pnlRs, double cumulativeRs) {
     }
 
-    public record Report(boolean enabled, int lots, int picksPerSide, List<LivePos> open, Summary summary,
+    public record Report(boolean enabled, int lots, int picksPerSide, String exitLabel, List<LivePos> open, Summary summary,
                          List<DayPnl> days, List<TradeRow> trades, List<String> log) {
     }
 
@@ -139,7 +139,7 @@ public class AutoPaperService {
             capture.captureIntraday(todays.stream().map(TradeRow::symbol).distinct().toList(), "open auto positions");
         }
         Optional<PreOpenSnapshot> pre = analysis.preOpen(today);
-        StrategyEngine engine = analysis.engine();
+        StrategyEngine engine = analysis.engine(exitSpec());
         boolean squareOff = !now.toLocalTime().isBefore(props.squareOff());
         for (TradeRow t : todays) {
             String reason = squareOff ? "SQUARE_OFF" : null;
@@ -194,8 +194,14 @@ public class AutoPaperService {
         }
         List<TradeRow> trades = new ArrayList<>(all);
         trades.sort(Comparator.comparingLong(TradeRow::id).reversed());
-        return new Report(props.autoPaperEnabled(), props.autoPaperLots(), props.picksCount(), open, summary, days,
+        return new Report(props.autoPaperEnabled(), props.autoPaperLots(), props.picksCount(), exitSpec().label(), open, summary, days,
                 trades, new ArrayList<>(log));
+    }
+
+    /** Exit rule of the auto paper-trader (default: candle closes beyond the EMA). */
+    StrategyEngine.ExitSpec exitSpec() {
+        return StrategyEngine.ExitSpec.of(props.autoPaperExit(), props.autoPaperEmaPeriod(), props.autoPaperEmaTf(),
+                StrategyEngine.ExitSpec.REVERSAL);
     }
 
     private String note(String message) {

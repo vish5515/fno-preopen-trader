@@ -67,10 +67,10 @@ public class PicksService {
             if (dir != 0) {
                 double rankPct = turnovers.isEmpty() ? 0
                         : (double) java.util.Collections.binarySearch(turnovers, r.turnover()) / turnovers.size();
-                candidates.add(new Candidate(r, dir, prediction.predict(r.symbol(), r.pChange()), Math.max(0, rankPct)));
+                candidates.add(new Candidate(r, dir, prediction.predict(r.symbol(), r.pChange(), date), Math.max(0, rankPct)));
             }
         }
-        StrategyEngine engine = analysis.engine();
+        StrategyEngine engine = analysis.engine(StrategyEngine.ExitSpec.REVERSAL);
         List<PickStage> stages = new ArrayList<>();
         stages.add(preOpenStage(pre.get(), candidates));
         stages.add(candleStage("C1", "After the 09:15 candle - enter at 09:16", 1, date, candidates, engine));

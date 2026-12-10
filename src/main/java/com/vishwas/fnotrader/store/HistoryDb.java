@@ -177,11 +177,11 @@ public class HistoryDb {
         return n != null && n > 0;
     }
 
-    /** [gainer/loser days, sustained days] for one stock from the real pre-open + minute history. */
-    public int[] realSustain(String symbol) {
+    /** [gainer/loser days, sustained days] for one stock from the real pre-open + minute history before {@code asOf}. */
+    public int[] realSustain(String symbol, LocalDate asOf) {
         return jdbc.queryForObject("SELECT COUNT(*), COALESCE(SUM(CASE WHEN verdict IN ('STAYED_HIGH','STAYED_LOW') "
-                + "THEN 1 ELSE 0 END), 0) FROM day_stock WHERE symbol = ? AND bucket IN ('GAINER','LOSER')",
-                (rs, i) -> new int[] {rs.getInt(1), rs.getInt(2)}, symbol);
+                + "THEN 1 ELSE 0 END), 0) FROM day_stock WHERE symbol = ? AND bucket IN ('GAINER','LOSER') AND trade_date < ?",
+                (rs, i) -> new int[] {rs.getInt(1), rs.getInt(2)}, symbol, asOf);
     }
 
     // ------------------------------------------------------------------ lots

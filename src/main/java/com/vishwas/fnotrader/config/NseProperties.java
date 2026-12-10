@@ -27,7 +27,13 @@ public record NseProperties(
         @DefaultValue("0.30") double ivDefault,
         @DefaultValue("0.07") double riskFree,
         @DefaultValue("true") boolean autoPaperEnabled,
-        @DefaultValue("1") int autoPaperLots) {
+        @DefaultValue("1") int autoPaperLots,
+        @DefaultValue("REVERSAL") String exitMode,
+        @DefaultValue("9") int emaPeriod,
+        @DefaultValue("1") int emaTf,
+        @DefaultValue("EMA") String autoPaperExit,
+        @DefaultValue("9") int autoPaperEmaPeriod,
+        @DefaultValue("1") int autoPaperEmaTf) {
 
     public ZoneId zoneId() {
         return ZoneId.of(zone);

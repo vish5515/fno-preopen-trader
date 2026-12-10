@@ -20,7 +20,40 @@ import com.vishwas.fnotrader.model.Models.TradeSetup;
  */
 public final class StrategyEngine {
 
-    public record Params(double minGapPct, double minStopPct, int reversalCandles, LocalTime squareOff) {
+    /** How a trade is exited: the first reversal candle, or a candle closing beyond an EMA of the given period/timeframe. */
+    public record ExitSpec(String mode, int period, int tf) {
+
+        public static final ExitSpec REVERSAL = new ExitSpec("REVERSAL", 0, 1);
+
+        public boolean isEma() {
+            return "EMA".equals(mode);
+        }
+
+        public String label() {
+            return isEma() ? "EMA " + period + " (" + tf + "-min)" : "First reversal candle";
+        }
+
+        public static ExitSpec of(String mode, Integer period, Integer tf, ExitSpec fallback) {
+            if (mode == null || mode.isBlank()) {
+                return fallback;
+            }
+            if (!"EMA".equalsIgnoreCase(mode)) {
+                return REVERSAL;
+            }
+            int p = period == null ? (fallback.isEma() ? fallback.period() : 9) : period;
+            int t = tf == null ? (fallback.isEma() ? fallback.tf() : 1) : tf;
+            if (p < 2 || p > 200 || (t != 1 && t != 5)) {
+                throw new IllegalArgumentException("EMA period must be 2-200 and timeframe 1 or 5 minutes");
+            }
+            return new ExitSpec("EMA", p, t);
+        }
+    }
+
+    public record Params(double minGapPct, double minStopPct, int reversalCandles, LocalTime squareOff, ExitSpec exit) {
+
+        public Params(double minGapPct, double minStopPct, int reversalCandles, LocalTime squareOff) {
+            this(minGapPct, minStopPct, reversalCandles, squareOff, ExitSpec.REVERSAL);
+        }
     }
 
     private static final String LONG = "LONG";
@@ -103,6 +136,7 @@ public final class StrategyEngine {
         double drawdown = 0;
         int held = 0;
         int opposite = 0;
+        double[] ema = params.exit().isEma() ? Ema.series(candles, params.exit().period(), params.exit().tf()) : null;
         for (int i = nextIdx; i < complete && i < candles.size(); i++) {
             Candle c = candles.get(i);
             held++;
@@ -117,13 +151,22 @@ public final class StrategyEngine {
                 exitTime = endLabel;
                 break;
             }
-            boolean against = isLong ? Candle.red(c) : Candle.green(c);
-            opposite = against ? opposite + 1 : 0;
-            if (opposite >= params.reversalCandles()) {
-                exitPrice = c.close();
-                exitReason = "REVERSAL";
-                exitTime = endLabel;
-                break;
+            if (ema != null) {
+                if (!Double.isNaN(ema[i]) && (isLong ? c.close() < ema[i] : c.close() > ema[i])) {
+                    exitPrice = c.close();
+                    exitReason = "EMA_EXIT";
+                    exitTime = endLabel;
+                    break;
+                }
+            } else {
+                boolean against = isLong ? Candle.red(c) : Candle.green(c);
+                opposite = against ? opposite + 1 : 0;
+                if (opposite >= params.reversalCandles()) {
+                    exitPrice = c.close();
+                    exitReason = "REVERSAL";
+                    exitTime = endLabel;
+                    break;
+                }
             }
             if (!Candle.start(c).plusMinutes(1).isBefore(params.squareOff())) {
                 exitPrice = c.close();

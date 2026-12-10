@@ -63,6 +63,35 @@ class StrategyEngineTest {
     }
 
     @Test
+    void emaExitHoldsThroughASingleRedCandleAndExitsWhenCloseFallsBelowTheEma() {
+        List<Candle> candles = List.of(c("09:15", 100, 100.6), c("09:16", 100.6, 101.2), c("09:17", 101.2, 101.8),
+                c("09:18", 101.8, 101.3), c("09:19", 101.3, 100.4));
+        TradeSetup reversal = engine.evaluate(pre(99, 100.2), 1, candles, candles.size());
+        assertEquals("REVERSAL", reversal.exitReason());
+        assertEquals("09:19", reversal.exitTime());
+
+        StrategyEngine emaEngine = new StrategyEngine(new StrategyEngine.Params(0.30, 0.25, 1, LocalTime.of(15, 15),
+                new StrategyEngine.ExitSpec("EMA", 9, 1)));
+        TradeSetup ema = emaEngine.evaluate(pre(99, 100.2), 1, candles, candles.size());
+        assertEquals("EMA_EXIT", ema.exitReason());
+        assertEquals("09:20", ema.exitTime());
+        assertEquals(100.4, ema.exitPrice());
+    }
+
+    @Test
+    void fiveMinuteEmaIsOnlyDefinedWhenAFiveMinuteCandleCompletes() {
+        List<Candle> candles = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            candles.add(c(LocalTime.of(9, 15 + i).toString(), 100 + i, 101 + i));
+        }
+        double[] ema = Ema.series(candles, 9, 5);
+        assertTrue(Double.isNaN(ema[3]));
+        assertEquals(105.0, ema[4]);
+        assertTrue(Double.isNaN(ema[8]));
+        assertEquals(0.2 * 110 + 0.8 * 105.0, ema[9], 1e-9);
+    }
+
+    @Test
     void noTradeWhenGapTooSmallOrCandleStillForming() {
         List<Candle> candles = List.of(c("09:15", 100, 100.5));
         assertEquals("NO_TRADE", engine.evaluate(pre(100, 100.05), 0, candles, 1).status());

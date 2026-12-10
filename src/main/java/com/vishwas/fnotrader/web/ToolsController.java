@@ -20,6 +20,8 @@ import com.vishwas.fnotrader.service.AnalysisService;
 import com.vishwas.fnotrader.service.AutoPaperService;
 import com.vishwas.fnotrader.service.BackfillService;
 import com.vishwas.fnotrader.service.DbSyncService;
+import com.vishwas.fnotrader.service.ExitCompareService;
+import com.vishwas.fnotrader.service.StrategyEngine;
 import com.vishwas.fnotrader.service.PaperService;
 import com.vishwas.fnotrader.service.PaperService.LiveOpen;
 import com.vishwas.fnotrader.service.PaperService.LivePos;
@@ -50,12 +52,13 @@ public class ToolsController {
     private final BackfillService backfill;
     private final DbSyncService sync;
     private final AutoPaperService autoPaper;
+    private final ExitCompareService compare;
     private final CaptureJobs jobs;
     private final NseProperties props;
 
     public ToolsController(PicksService picks, PaperService paper, PredictionService prediction,
                            AnalysisService analysis, HistoryDb db, BackfillService backfill, DbSyncService sync,
-                           AutoPaperService autoPaper, CaptureJobs jobs, NseProperties props) {
+                           AutoPaperService autoPaper, ExitCompareService compare, CaptureJobs jobs, NseProperties props) {
         this.picks = picks;
         this.paper = paper;
         this.prediction = prediction;
@@ -64,6 +67,7 @@ public class ToolsController {
         this.backfill = backfill;
         this.sync = sync;
         this.autoPaper = autoPaper;
+        this.compare = compare;
         this.jobs = jobs;
         this.props = props;
     }
@@ -98,7 +102,7 @@ public class ToolsController {
     public List<Prediction> ranking(@RequestParam(required = false) String date) {
         return analysis.preOpen(analysis.resolve(date)).map(s -> s.rows().stream()
                 .filter(r -> Math.abs(r.pChange()) >= props.minGapPct() && r.iep() > 0)
-                .map((PreOpenRow r) -> prediction.predict(r.symbol(), r.pChange()))
+                .map((PreOpenRow r) -> prediction.predict(r.symbol(), r.pChange(), analysis.resolve(date)))
                 .sorted((a, b) -> Double.compare(Math.abs(b.probPct() - 50), Math.abs(a.probPct() - 50)))
                 .toList()).orElse(List.of());
     }
@@ -149,8 +153,18 @@ public class ToolsController {
 
     @GetMapping("/paper/strategy-test")
     public StrategySummary strategyTest(@RequestParam(required = false) String date,
-                                        @RequestParam(required = false) Double sl, @RequestParam(required = false) Double tp) {
-        return paper.strategyTest(analysis.resolve(date), sl, tp);
+                                        @RequestParam(required = false) Double sl, @RequestParam(required = false) Double tp,
+                                        @RequestParam(required = false) String exit, @RequestParam(required = false) Integer ema,
+                                        @RequestParam(required = false) Integer tf) {
+        return paper.strategyTest(analysis.resolve(date), sl, tp,
+                StrategyEngine.ExitSpec.of(exit, ema, tf, analysis.defaultExit()));
+    }
+
+    @GetMapping("/paper/compare")
+    public ExitCompareService.Comparison compare(@RequestParam(required = false) String date,
+                                                 @RequestParam(defaultValue = "3") int top,
+                                                 @RequestParam(required = false) Double sl, @RequestParam(required = false) Double tp) {
+        return compare.compare(analysis.resolve(date), Math.max(1, Math.min(top, 10)), sl, tp);
     }
 
     @PostMapping("/paper/live/open")

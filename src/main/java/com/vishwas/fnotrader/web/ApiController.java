@@ -28,6 +28,7 @@ import com.vishwas.fnotrader.service.AnalysisService.LeaderRow;
 import com.vishwas.fnotrader.service.AnalysisService.SetupReport;
 import com.vishwas.fnotrader.service.AnalysisService.StockDetail;
 import com.vishwas.fnotrader.service.CaptureService;
+import com.vishwas.fnotrader.service.StrategyEngine;
 import com.vishwas.fnotrader.store.DataStore;
 
 @RestController
@@ -88,8 +89,9 @@ public class ApiController {
     }
 
     @GetMapping("/setups")
-    public SetupReport setups(@RequestParam(required = false) String date) {
-        return analysis.setups(analysis.resolve(date));
+    public SetupReport setups(@RequestParam(required = false) String date, @RequestParam(required = false) String exit,
+                              @RequestParam(required = false) Integer ema, @RequestParam(required = false) Integer tf) {
+        return analysis.setups(analysis.resolve(date), StrategyEngine.ExitSpec.of(exit, ema, tf, analysis.defaultExit()));
     }
 
     @GetMapping("/analysis")
@@ -103,8 +105,11 @@ public class ApiController {
     }
 
     @GetMapping("/stock/{symbol}")
-    public ResponseEntity<StockDetail> stock(@PathVariable String symbol, @RequestParam(required = false) String date) {
-        Optional<StockDetail> d = analysis.detail(analysis.resolve(date), symbol);
+    public ResponseEntity<StockDetail> stock(@PathVariable String symbol, @RequestParam(required = false) String date,
+                                             @RequestParam(required = false) String exit,
+                                             @RequestParam(required = false) Integer ema, @RequestParam(required = false) Integer tf) {
+        Optional<StockDetail> d = analysis.detail(analysis.resolve(date), symbol,
+                StrategyEngine.ExitSpec.of(exit, ema, tf, analysis.defaultExit()));
         return d.map(ResponseEntity::ok).orElse(ResponseEntity.noContent().build());
     }
 

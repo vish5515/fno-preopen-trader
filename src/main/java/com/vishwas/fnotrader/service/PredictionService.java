@@ -1,5 +1,6 @@
 package com.vishwas.fnotrader.service;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -93,8 +94,8 @@ public class PredictionService {
                 : new DirStats(name, n, round(cont * 100.0 / n), round(held * 100.0 / n), round(move / n), round(gapSum / n));
     }
 
-    private DirStats pool(int dir, double lo, double hi) {
-        String key = dir + "|" + lo;
+    private DirStats pool(int dir, double lo, double hi, LocalDate asOf) {
+        String key = dir + "|" + lo + "|" + asOf;
         synchronized (poolCache) {
             DirStats cached = poolCache.get(key);
             if (cached != null) {
@@ -102,7 +103,7 @@ public class PredictionService {
             }
         }
         List<DailyBar> all = new ArrayList<>();
-        bars().values().forEach(all::addAll);
+        bars().values().forEach(l -> all.addAll(before(l, asOf)));
         DirStats s = stats(all, dir, lo, hi);
         synchronized (poolCache) {
             poolCache.put(key, s);
@@ -110,10 +111,24 @@ public class PredictionService {
         return s;
     }
 
+    /** Bars strictly before {@code asOf}, so a day's own result never leaks into its prediction. */
+    private static List<DailyBar> before(List<DailyBar> list, LocalDate asOf) {
+        return list.stream().filter(b -> b.date().isBefore(asOf)).toList();
+    }
+
+    private LocalDate tomorrow() {
+        return LocalDate.now(props.zoneId()).plusDays(1);
+    }
+
     public Prediction predict(String symbol, double gapPct) {
-        List<DailyBar> list = bars().getOrDefault(symbol, List.of());
+        return predict(symbol, gapPct, tomorrow());
+    }
+
+    /** Prediction using only history from days before {@code asOf}. */
+    public Prediction predict(String symbol, double gapPct, LocalDate asOf) {
+        List<DailyBar> list = before(bars().getOrDefault(symbol, List.of()), asOf);
         int dir = gapPct >= props.minGapPct() ? 1 : gapPct <= -props.minGapPct() ? -1 : 0;
-        int[] real = db.realSustain(symbol);
+        int[] real = db.realSustain(symbol, asOf);
         Double realPct = real[0] == 0 ? null : round(real[1] * 100.0 / real[0]);
         int tail = Math.min(30, list.size());
         double range = 0;
@@ -134,7 +149,7 @@ public class PredictionService {
             b++;
         }
         DirStats own = stats(list, dir, EDGES[0], Double.MAX_VALUE);
-        DirStats market = pool(dir, EDGES[b], EDGES[b + 1]);
+        DirStats market = pool(dir, EDGES[b], EDGES[b + 1], asOf);
         double mp = market.days() == 0 ? 50 : market.continuePct();
         double prob = (own.days() * (own.days() == 0 ? 0 : own.continuePct()) + BLEND_WEIGHT * mp) / (own.days() + BLEND_WEIGHT);
         double move = own.days() >= 5 ? own.avgMovePct() : market.avgMovePct();
@@ -159,9 +174,13 @@ public class PredictionService {
                 stats(list, -1, props.minGapPct(), Double.MAX_VALUE), recent, list.size(), p.avgRangePct(), p.avgDelivPct());
     }
 
-    /** Volatility from the last 30 daily closes (annualised), used as the implied-volatility estimate. */
+    /** Volatility from the last 30 daily closes before {@code asOf} (annualised), used as the implied-volatility estimate. */
     public double annualVolatility(String symbol) {
-        List<DailyBar> list = bars().getOrDefault(symbol, List.of());
+        return annualVolatility(symbol, tomorrow());
+    }
+
+    public double annualVolatility(String symbol, LocalDate asOf) {
+        List<DailyBar> list = before(bars().getOrDefault(symbol, List.of()), asOf);
         int n = Math.min(31, list.size());
         if (n < 11) {
             return props.ivDefault();

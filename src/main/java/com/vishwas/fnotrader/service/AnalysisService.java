@@ -116,9 +116,18 @@ public class AnalysisService {
 
     // ------------------------------------------------------------------ strategy
 
+    /** Exit rule from the configuration (used by the Trade Setups screen and the daily analysis). */
+    public StrategyEngine.ExitSpec defaultExit() {
+        return StrategyEngine.ExitSpec.of(props.exitMode(), props.emaPeriod(), props.emaTf(), StrategyEngine.ExitSpec.REVERSAL);
+    }
+
     public StrategyEngine engine() {
+        return engine(defaultExit());
+    }
+
+    public StrategyEngine engine(StrategyEngine.ExitSpec exit) {
         return new StrategyEngine(new StrategyEngine.Params(props.minGapPct(), props.minStopPct(),
-                props.reversalCandles(), props.squareOff()));
+                props.reversalCandles(), props.squareOff(), exit));
     }
 
     /** Number of fully formed candles; for a day still in progress the current minute is not yet complete. */
@@ -138,12 +147,16 @@ public class AnalysisService {
     }
 
     public SetupReport setups(LocalDate date) {
+        return setups(date, defaultExit());
+    }
+
+    public SetupReport setups(LocalDate date, StrategyEngine.ExitSpec exit) {
         Optional<PreOpenSnapshot> pre = preOpen(date);
         if (pre.isEmpty()) {
             return new SetupReport(date.toString(), List.of(), stats(List.of()));
         }
         Map<String, Integer> ranks = shortlistRanks(pre.get());
-        StrategyEngine engine = engine();
+        StrategyEngine engine = engine(exit);
         List<TradeSetup> out = new ArrayList<>();
         for (PreOpenRow row : pre.get().rows()) {
             Optional<IntradaySeries> s = series(date, row.symbol());
@@ -186,6 +199,10 @@ public class AnalysisService {
     // ------------------------------------------------------------------ single stock
 
     public Optional<StockDetail> detail(LocalDate date, String symbol) {
+        return detail(date, symbol, defaultExit());
+    }
+
+    public Optional<StockDetail> detail(LocalDate date, String symbol, StrategyEngine.ExitSpec exit) {
         Optional<PreOpenSnapshot> pre = preOpen(date);
         Optional<IntradaySeries> s = series(date, symbol);
         if (s.isEmpty()) {
@@ -197,7 +214,7 @@ public class AnalysisService {
         TradeSetup setup = null;
         if (row != null && row.iep() > 0) {
             int rank = shortlistRanks(pre.get()).getOrDefault(symbol, 0);
-            setup = engine().evaluate(row, rank, candles, completeCount(date, candles));
+            setup = engine(exit).evaluate(row, rank, candles, completeCount(date, candles));
         }
         return Optional.of(new StockDetail(date.toString(), symbol, row, s.get().toPoints(), candles, setup));
     }

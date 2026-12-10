@@ -115,7 +115,18 @@ Forward test of the strategy with real NSE option prices (no real orders):
 * The Auto Paper-Trader tab shows open positions, win rate, total/average P&L, day-by-day P&L, an equity curve and every trade.
 * Switch off with `nse.auto-paper-enabled: false`.
 
-## 12. Known limits
+## 12. Exit rules (reversal or EMA)
+
+Every place that closes a trade can use one of five rules: the first reversal candle (default for Trade Setups and analysis),
+or a candle closing beyond an EMA - period 9 or 20 on 1-minute or 5-minute candles (`Ema`, `StrategyEngine.ExitSpec`).
+The stock stop and the 15:15 square-off always stay active. Choose the rule on the Trade Setups tab, the replay simulator, the options
+strategy test and the stock chart (EMA 9/20 lines, 1 or 5-minute). The auto paper-trader uses `nse.auto-paper-exit` (default `EMA`, period 9,
+1-minute); the picks always use the reversal rule to decide whether an entry is still valid.
+The EMA is seeded from the first candle (first 5-minute candle on the 5-minute setting), so the first 10-20 minutes are rough.
+`/api/paper/compare` and the "Compare exit rules" panel run one day through all five rules, for all trades and for the 09:16 top picks.
+Predictions used in a replay only see history from days before that day.
+
+## 13. Known limits
 
 * Option premiums in replays are model estimates (NSE has no historical option prices): they ignore bid-ask spread, skew and intraday IV change.
 * Live option prices were verified only on the last session's closing quotes; they are read from the same endpoint used during market hours.

@@ -10,7 +10,7 @@ const pct = v => v == null || isNaN(v) ? '–' : (v > 0 ? '+' : '') + nf(v) + '%
 const sign = v => v > 0 ? 'pos' : v < 0 ? 'neg' : 'mut';
 const badge = (text, color) => `<span class="badge b-${color}">${esc(text)}</span>`;
 
-const state = { date: '', status: null, tab: 'picks', cache: {} };
+const state = { date: '', status: null, tab: 'picks', cache: {}, exitSel: 'REVERSAL' };
 
 async function api(path, opts) {
   const r = await fetch('/api' + path, opts);
@@ -23,7 +23,15 @@ async function api(path, opts) {
   return r.json();
 }
 const post = (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body == null ? undefined : JSON.stringify(body) });
+
+// exit rule choice shared by Trade Setups, the stock pop-up and the strategy test
+const EXIT_OPTIONS = [['REVERSAL', 'First reversal candle'], ['EMA-9-1', 'Close beyond EMA 9 (1-min)'], ['EMA-20-1', 'Close beyond EMA 20 (1-min)'],
+  ['EMA-9-5', 'Close beyond EMA 9 (5-min)'], ['EMA-20-5', 'Close beyond EMA 20 (5-min)']];
+const exitSelect = (id, v) => `<select id="${id}">${EXIT_OPTIONS.map(([k, l]) => `<option value="${k}"${k === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+const exitLabelOf = sel => (EXIT_OPTIONS.find(o => o[0] === sel) || EXIT_OPTIONS[0])[1];
+const exitParams = sel => { if (!sel || sel === 'REVERSAL') return 'exit=REVERSAL'; const p = sel.split('-'); return `exit=EMA&ema=${p[1]}&tf=${p[2]}`; };
 const q = () => state.date ? '?date=' + encodeURIComponent(state.date) : '';
+const qx = extra => q() + (extra ? (q() ? '&' : '?') + extra : '');
 
 function toast(msg) {
   const t = $('#toast');
@@ -94,7 +102,7 @@ const verdictBadge = v => v ? badge(...VERDICTS[v] || [v, 'grey']) : '<span clas
 const dirBadge = d => d === 'GREEN' ? badge('GREEN', 'green') : d === 'RED' ? badge('RED', 'red') : d ? badge(d, 'grey') : '–';
 const biasBadge = b => b === 'LONG' ? badge('LONG', 'green') : b === 'SHORT' ? badge('SHORT', 'red') : badge('NEUTRAL', 'grey');
 const statusBadge = s => s === 'TRIGGERED' ? badge('TRADE', 'blue') : s === 'WAITING' ? badge('WAITING', 'amber') : badge('NO TRADE', 'grey');
-const exitBadge = r => ({ REVERSAL: badge('Reversal', 'amber'), STOP_LOSS: badge('Stop loss', 'red'), TARGET: badge('Target', 'green'), TIME_EXIT: badge('Time exit', 'blue'), OPEN: badge('Open', 'blue'), SQUARE_OFF: badge('Square-off', 'grey'), END_OF_DATA: badge('End of data', 'grey'), MANUAL: badge('Manual', 'grey') }[r] || '–');
+const exitBadge = r => ({ REVERSAL: badge('Reversal', 'amber'), EMA_EXIT: badge('EMA exit', 'amber'), STOP_LOSS: badge('Stop loss', 'red'), TARGET: badge('Target', 'green'), TIME_EXIT: badge('Time exit', 'blue'), OPEN: badge('Open', 'blue'), SQUARE_OFF: badge('Square-off', 'grey'), END_OF_DATA: badge('End of data', 'grey'), MANUAL: badge('Manual', 'grey') }[r] || '–');
 
 /* ---------------------------------------------------------------- tabs / loading */
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
@@ -271,7 +279,7 @@ async function renderMovers(el) {
 /* ---------------------------------------------------------------- trade setups */
 async function renderSetups(el) {
   await loadStatus();
-  const rep = await api('/setups' + q());
+  const rep = await api('/setups' + qx(exitParams(state.exitSel)));
   if (!rep || !rep.setups.length) { el.innerHTML = '<div class="empty">No 1-minute data stored for this day yet. Use “1-min data” buttons on the dashboard (shortlist is polled automatically after 09:16).</div>'; return; }
   const s = rep.stats;
   el.innerHTML = `
@@ -284,7 +292,8 @@ async function renderSetups(el) {
       <div class="card"><div class="k">Sum of P&amp;L %</div><div class="v ${sign(s.totalPnlPct)}">${pct(s.totalPnlPct)}</div></div>
     </div>
     <div class="toolbar"><div class="chips" id="setChips"></div><span class="spacer"></span>
-      <span class="mut">Entry = close of the signal candle · Exit = first reversal candle, stop or 15:15 · % on price</span></div>
+      <label class="mut">Exit rule ${exitSelect('setExit', state.exitSel)}</label>
+      <span class="mut">Entry = close of the signal candle · Exit = ${esc(exitLabelOf(state.exitSel))}, stop or 15:15 · % on price</span></div>
     <div id="setTable"></div>`;
   mountTable('set', $('#setTable'), [
     symCol(), col('rank', 'Shortlist', { f: r => r.rank ? badge('#' + r.rank, 'blue') : '' }), col('bias', 'Bias', { left: true, f: r => biasBadge(r.bias) }),
@@ -302,6 +311,7 @@ async function renderSetups(el) {
   const apply = () => { tables.set.filter = r => mode === 'all' || (mode === 'trade' && r.status === 'TRIGGERED') || (mode === 'short' && r.rank > 0) ||
     (mode === 'a' && r.slot === '09:16') || (mode === 'b' && r.slot === '09:20') || (mode === 'none' && r.status !== 'TRIGGERED' && r.bias !== 'NEUTRAL'); drawTable('set'); };
   chips($('#setChips'), [['trade', 'Trades'], ['a', '09:16 entries'], ['b', '09:20 entries'], ['short', 'Shortlist'], ['none', 'Gap but no trade'], ['all', 'All']], 'trade', m => { mode = m; apply(); });
+  $('#setExit').onchange = e => { state.exitSel = e.target.value; render(); };
   apply();
 }
 
@@ -351,36 +361,78 @@ async function renderHistory(el) {
 }
 
 /* ---------------------------------------------------------------- stock detail modal */
+const modalState = { d: null, e9: true, e20: true, tf: 1 };
+
+function emaSeries(candles, period, tf) {
+  const a = 2 / (period + 1);
+  let ema = null;
+  const out = [];
+  candles.forEach((c, i) => {
+    const [h, m] = c.time.split(':');
+    const off = +h * 60 + +m - 555;
+    if (tf <= 1 || (((off % tf) + tf) % tf) === tf - 1) { ema = ema === null ? c.close : a * c.close + (1 - a) * ema; out.push({ i, v: ema }); }
+  });
+  return out;
+}
+
+function emaLines() {
+  const d = modalState.d, tf = modalState.tf, out = [];
+  if (modalState.e9) out.push({ pts: emaSeries(d.candles, 9, tf), color: '#f2b441', label: `EMA 9 (${tf}-min)` });
+  if (modalState.e20) out.push({ pts: emaSeries(d.candles, 20, tf), color: '#c07bff', label: `EMA 20 (${tf}-min)` });
+  return out;
+}
+
+function drawCharts() {
+  const lines = emaLines();
+  $('#mLine').innerHTML = lineChart(modalState.d, lines);
+  $('#mCandle').innerHTML = candleChart(modalState.d, lines);
+}
+
 async function openStock(symbol) {
-  const d = await api('/stock/' + encodeURIComponent(symbol) + q());
+  const d = await api('/stock/' + encodeURIComponent(symbol) + qx(exitParams(state.exitSel)));
   const box = $('#modalContent');
   $('#modal').classList.remove('hidden');
   if (!d) { box.innerHTML = `<h2>${esc(symbol)}</h2><div class="empty">No 1-minute data stored for this stock and day.</div>`; return; }
   const p = d.preOpen, s = d.setup;
+  modalState.d = d;
   box.innerHTML = `
     <h2 style="margin:0 0 4px">${esc(d.symbol)} <small class="mut">${esc(d.date)}</small></h2>
     <div class="toolbar">${p ? `Prev close <b>${nf(p.prevClose)}</b> · IEP <b>${nf(p.iep)}</b> <span class="${sign(p.pChange)}">${pct(p.pChange)}</span> · Buy/Sell imbalance <b class="${sign(p.imbalancePct)}">${nf(p.imbalancePct, 1)}%</b>` : ''}
-      ${s ? ` · ${biasBadge(s.bias)} ${statusBadge(s.status)} ${s.status === 'TRIGGERED' ? `${s.side} @ ${nf(s.entryPrice)} (${esc(s.slot)}) stop ${nf(s.stopPrice)} → ${exitBadge(s.exitReason)} ${nf(s.exitPrice)} <b class="${sign(s.pnlPct)}">${pct(s.pnlPct)}</b>` : `<span class="mut">${esc(s.reason)}</span>`}` : ''}</div>
-    <h3>Full day (1-minute prices)</h3>${lineChart(d)}
-    <h3>First 30 minutes (1-minute candles)</h3>${candleChart(d)}
+      ${s ? ` · ${biasBadge(s.bias)} ${statusBadge(s.status)} ${s.status === 'TRIGGERED' ? `${s.side} @ ${nf(s.entryPrice)} (${esc(s.slot)}) stop ${nf(s.stopPrice)} → ${exitBadge(s.exitReason)} ${nf(s.exitPrice)} <b class="${sign(s.pnlPct)}">${pct(s.pnlPct)}</b> <span class="mut">(exit rule: ${esc(exitLabelOf(state.exitSel))})</span>` : `<span class="mut">${esc(s.reason)}</span>`}` : ''}</div>
+    <div class="toolbar"><b>Chart lines:</b>
+      <label><input type="checkbox" id="mE9"${modalState.e9 ? ' checked' : ''}> <span style="color:#f2b441">EMA 9</span></label>
+      <label><input type="checkbox" id="mE20"${modalState.e20 ? ' checked' : ''}> <span style="color:#c07bff">EMA 20</span></label>
+      <label class="mut">Candles <select id="mTf"><option value="1"${modalState.tf === 1 ? ' selected' : ''}>1-minute</option><option value="5"${modalState.tf === 5 ? ' selected' : ''}>5-minute</option></select></label>
+      <span class="mut">EMA is seeded from the first candle, so the first 10-20 minutes are rough.</span></div>
+    <h3>Full day (1-minute prices)</h3><div id="mLine"></div>
+    <h3>First 30 minutes (1-minute candles)</h3><div id="mCandle"></div>
     <div class="tablewrap" style="max-height:260px"><table><thead><tr><th class="l">Candle</th><th>Open</th><th>High</th><th>Low</th><th>Close</th><th>Colour</th></tr></thead><tbody>
     ${d.candles.slice(0, 20).map(c => `<tr><td class="l">${c.time}</td><td>${nf(c.open)}</td><td>${nf(c.high)}</td><td>${nf(c.low)}</td><td>${nf(c.close)}</td><td>${dirBadge(c.close > c.open ? 'GREEN' : c.close < c.open ? 'RED' : 'DOJI')}</td></tr>`).join('')}</tbody></table></div>
     <p class="note">NSE publishes about one price per minute, so candle open = previous close and high/low come from the prints inside the minute.</p>`;
+  $('#mE9').onchange = e => { modalState.e9 = e.target.checked; drawCharts(); };
+  $('#mE20').onchange = e => { modalState.e20 = e.target.checked; drawCharts(); };
+  $('#mTf').onchange = e => { modalState.tf = +e.target.value; drawCharts(); };
+  drawCharts();
 }
 
 const minuteOf = t => { const h = +t.slice(11, 13), m = +t.slice(14, 16); return h * 60 + m; };
 
-function lineChart(d) {
+const candleEndMinute = c => { const [h, m] = c.time.split(':'); return +h * 60 + +m + 1; };
+const legendSvg = (lines, x, y) => lines.map((l, i) => `<text x="${x}" y="${y + i * 14}" fill="${l.color}" font-size="11">${l.label}</text>`).join('');
+
+function lineChart(d, lines = []) {
   const pts = d.points.filter(x => x.phase === 'N');
   if (!pts.length) return '<div class="empty">No normal-session prices.</div>';
   const W = 1000, H = 280, L = 56, R = 14, T = 14, B = 26;
   const x0 = 555, x1 = 930;
   const ys = pts.map(x => x.price);
   if (d.preOpen) ys.push(d.preOpen.prevClose, d.preOpen.iep);
+  lines.forEach(l => l.pts.forEach(p => ys.push(p.v)));
   let lo = Math.min(...ys), hi = Math.max(...ys);
   const pad = (hi - lo) * 0.06 || 1; lo -= pad; hi += pad;
   const X = m => L + (m - x0) / (x1 - x0) * (W - L - R), Y = v => T + (hi - v) / (hi - lo) * (H - T - B);
   const path = pts.map((x, i) => (i ? 'L' : 'M') + X(minuteOf(x.time)).toFixed(1) + ' ' + Y(x.price).toFixed(1)).join(' ');
+  const emaPaths = lines.map(l => `<path d="${l.pts.map((p, i) => (i ? 'L' : 'M') + X(candleEndMinute(d.candles[p.i])).toFixed(1) + ' ' + Y(p.v).toFixed(1)).join(' ')}" fill="none" stroke="${l.color}" stroke-width="1.6"/>`).join('');
   let g = '';
   for (let i = 0; i <= 4; i++) { const v = lo + (hi - lo) * i / 4; g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="#222c39"/><text x="${L - 6}" y="${Y(v) + 4}" fill="#8b98a8" font-size="11" text-anchor="end">${nf(v)}</text>`; }
   for (let m = 555; m <= 930; m += 60) g += `<text x="${X(m)}" y="${H - 8}" fill="#8b98a8" font-size="11" text-anchor="middle">${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}</text>`;
@@ -391,16 +443,17 @@ function lineChart(d) {
     marks += `<circle cx="${X(minuteOf('2000-01-01T' + s.slot + ':00'))}" cy="${Y(s.entryPrice)}" r="5" fill="#4aa3ff"/>`;
     if (s.exitTime && s.exitReason !== 'OPEN') marks += `<circle cx="${X(minuteOf('2000-01-01T' + s.exitTime + ':00'))}" cy="${Y(s.exitPrice)}" r="5" fill="${s.pnlPct >= 0 ? '#21c17a' : '#f0544f'}"/>`;
   }
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}">${g}${ref(d.preOpen?.prevClose, '#f2b441', 'Prev close')}${ref(d.preOpen?.iep, '#4aa3ff', 'IEP')}<path d="${path}" fill="none" stroke="#dfe6ee" stroke-width="1.5"/>${marks}</svg>`;
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}">${g}${ref(d.preOpen?.prevClose, '#f2b441', 'Prev close')}${ref(d.preOpen?.iep, '#4aa3ff', 'IEP')}  <path d="${path}" fill="none" stroke="#dfe6ee" stroke-width="1.5"/>${emaPaths}${marks}${legendSvg(lines, L + 8, T + 12)}</svg>`;
 }
 
-function candleChart(d) {
+  function candleChart(d, lines = []) {
   const cs = d.candles.slice(0, 30);
   if (!cs.length) return '<div class="empty">No candles.</div>';
   const W = 1000, H = 300, L = 56, R = 14, T = 14, B = 26;
   const s = d.setup;
   const vals = cs.flatMap(c => [c.high, c.low]);
   if (s?.status === 'TRIGGERED') vals.push(s.stopPrice, s.entryPrice);
+    lines.forEach(l => l.pts.filter(p => p.i < 30).forEach(p => vals.push(p.v)));
   let lo = Math.min(...vals), hi = Math.max(...vals);
   const pad = (hi - lo) * 0.08 || 1; lo -= pad; hi += pad;
   const slot = (W - L - R) / 30, Y = v => T + (hi - v) / (hi - lo) * (H - T - B);
@@ -413,8 +466,9 @@ function candleChart(d) {
       (i % 3 === 0 ? `<text x="${x}" y="${H - 8}" fill="#8b98a8" font-size="10" text-anchor="middle">${c.time}</text>` : '');
   }).join('');
   const hl = (v, color, label) => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${color}" stroke-dasharray="5 4"/><text x="${W - R - 4}" y="${Y(v) - 4}" fill="${color}" font-size="11" text-anchor="end">${label} ${nf(v)}</text>`;
-  const lines = s?.status === 'TRIGGERED' ? hl(s.entryPrice, '#4aa3ff', 'Entry') + hl(s.stopPrice, '#f0544f', 'Stop') : '';
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}">${g}${body}${lines}</svg>`;
+  const lines2 = s?.status === 'TRIGGERED' ? hl(s.entryPrice, '#4aa3ff', 'Entry') + hl(s.stopPrice, '#f0544f', 'Stop') : '';
+  const emaPaths = lines.map(l => `<path d="${l.pts.filter(p => p.i < 30).map((p, k) => (k ? 'L' : 'M') + (L + p.i * slot + slot / 2).toFixed(1) + ' ' + Y(p.v).toFixed(1)).join(' ')}" fill="none" stroke="${l.color}" stroke-width="1.8"/>`).join('');
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}">${g}${body}${emaPaths}${lines2}${legendSvg(lines, L + 8, T + 12)}</svg>`;
 }
 
 /* ---------------------------------------------------------------- today's picks */
@@ -523,7 +577,9 @@ async function renderPaper(el) {
         ${sel('pAct', 'Action', ['BUY', 'SELL'], 'BUY')}
         ${inp('pLots', 'Lots', 1, 'number', 'min="1"')}
         ${inp('pEntry', 'Entry time (candle close)', pf.entryTime || '09:16')}
-        ${sel('pMode', 'Exit rule', ['REVERSAL', 'FIXED_TIME', 'SQUARE_OFF'], 'REVERSAL')}
+        ${sel('pMode', 'Exit rule', ['REVERSAL', 'EMA', 'FIXED_TIME', 'SQUARE_OFF'], 'REVERSAL')}
+        ${sel('pEma', 'EMA period (if EMA)', ['9', '20'], '9')}
+        ${sel('pTf', 'EMA candles, minutes (if EMA)', ['1', '5'], '1')}
         ${inp('pExit', 'Exit time (fixed)', '09:45')}
         ${inp('pStrike', 'Strike (blank = ATM)', '', 'number', 'step="any"')}
         ${inp('pSl', 'Stop-loss % of premium', 30, 'number')}
@@ -534,9 +590,14 @@ async function renderPaper(el) {
       <div id="pOut"></div></div>
 
     <div class="panel"><h3>2. Test my strategy on options <small>every 09:16 / 09:20 trade of the day as one bought ATM call (long) or put (short)</small></h3>
-      <div class="form">${sel('sDate', 'Day', dates, state.date)}${inp('sSl', 'Stop-loss % (0 = none)', 0, 'number')}${inp('sTp', 'Target % (0 = none)', 0, 'number')}
+      <div class="form">${sel('sDate', 'Day', dates, state.date)}<label>Exit rule${exitSelect('sExit', state.exitSel)}</label>${inp('sSl', 'Stop-loss % (0 = none)', 0, 'number')}${inp('sTp', 'Target % (0 = none)', 0, 'number')}
         <div><button class="btn" id="sRun">Run strategy test</button></div></div>
       <div id="sOut"></div></div>
+
+    <div class="panel"><h3>2b. Compare exit rules <small>same trades, five exit rules side by side - all trades and the 09:16 top picks</small></h3>
+      <div class="form">${sel('cDate', 'Day', dates, state.date)}${inp('cTop', 'Top picks per side', 3, 'number', 'min="1" max="10"')}
+        <div><button class="btn" id="cRun">Compare exit rules</button></div></div>
+      <div id="cOut"></div></div>
 
     <div class="panel"><h3>3. Live paper position <small>uses real NSE option prices while the market is open</small></h3>
       <div class="form">
@@ -554,7 +615,7 @@ async function renderPaper(el) {
     $('#pMsg').textContent = '';
     try {
       const r = await post('/paper/simulate', { date: val('pDate'), symbol: val('pSym'), instrument: val('pInst'), action: val('pAct'), lots: +val('pLots') || 1,
-        entryTime: val('pEntry'), exitMode: val('pMode'), exitTime: val('pExit'), strike: numOrNull('pStrike'), slPct: numOrNull('pSl'), tpPct: numOrNull('pTp'), ivPct: numOrNull('pIv'), save });
+        entryTime: val('pEntry'), exitMode: val('pMode'), exitTime: val('pExit'), emaPeriod: +val('pEma'), emaTf: +val('pTf'), strike: numOrNull('pStrike'), slPct: numOrNull('pSl'), tpPct: numOrNull('pTp'), ivPct: numOrNull('pIv'), save });
       $('#pOut').innerHTML = simResultHtml(r);
       if (save) loadJournal();
     } catch (e) { $('#pMsg').textContent = e.message; $('#pOut').innerHTML = ''; }
@@ -566,7 +627,7 @@ async function renderPaper(el) {
   $('#sRun').onclick = async () => {
     $('#sOut').innerHTML = '<p class="mut">Running…</p>';
     try {
-      const s = await api(`/paper/strategy-test?date=${val('sDate')}&sl=${+val('sSl') || 0}&tp=${+val('sTp') || 0}`);
+      const s = await api(`/paper/strategy-test?date=${val('sDate')}&sl=${+val('sSl') || 0}&tp=${+val('sTp') || 0}&${exitParams(val('sExit'))}`);
       $('#sOut').innerHTML = `<div class="cards">
         <div class="card"><div class="k">Trades</div><div class="v">${s.trades}</div></div>
         <div class="card"><div class="k">Win rate</div><div class="v">${nf(s.winRatePct, 0)}%</div><div class="s">${s.wins} wins · ${s.losses} losses</div></div>
@@ -579,6 +640,20 @@ async function renderPaper(el) {
         col('exitReason', 'Reason', { f: r => exitBadge(r.exitReason) }), pctCol('spotPnlPct', 'Stock move %'), pctCol('pnlPct', 'Option P&L %'), col('pnlRs', 'P&L ₹', { f: r => rsc(r.pnlRs) }), col('lotSize', 'Lot')],
         s.rows, { sortK: 'pnlRs', onRow: r => paperFrom(r.symbol, r.optionSide, r.slot) });
     } catch (e) { $('#sOut').innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+  };
+
+  $('#cRun').onclick = async () => {
+    $('#cOut').innerHTML = '<p class="mut">Running…</p>';
+    try {
+      const c = await api(`/paper/compare?date=${val('cDate')}&top=${+val('cTop') || 3}`);
+      const best = key => Math.max(...c.variants.map(v => v[key].totalRs));
+      const tbl = (title, key) => `<h3>${title}</h3><div class="tablewrap"><table><thead><tr><th class="l">Exit rule</th><th>Trades</th><th>Win rate</th><th>Total ₹</th><th>Avg ₹ / trade</th><th>Best ₹</th><th>Worst ₹</th><th>Avg stock move</th><th>Avg hold</th></tr></thead><tbody>` +
+        c.variants.map(v => { const g = v[key]; return `<tr><td class="l"><b>${esc(v.label)}</b> ${g.trades && g.totalRs === best(key) ? badge('best', 'green') : ''}</td><td>${g.trades}</td><td>${nf(g.winRatePct, 0)}%</td><td>${rsc(g.totalRs)}</td><td>${rsc(g.avgRs)}</td><td>${rsc(g.bestRs)}</td><td>${rsc(g.worstRs)}</td><td>${pct(g.avgStockPct)}</td><td>${nf(g.avgHoldMin, 0)} min</td></tr>`; }).join('') + '</tbody></table></div>';
+      const keys = c.variants.map(v => v.key);
+      const trades = c.topTrades.length ? `<h3>09:16 top picks, trade by trade (₹ for one lot, exit time and reason)</h3><div class="tablewrap"><table><thead><tr><th class="l">Stock</th><th class="l">Side</th><th>Score</th>${c.variants.map(v => `<th>${esc(v.label)}</th>`).join('')}</tr></thead><tbody>` +
+        c.topTrades.map(t => `<tr><td class="l"><b>${esc(t.symbol)}</b></td><td class="l">${biasBadge(t.side === 'LONG' ? 'LONG' : 'SHORT')}</td><td>${nf(t.score, 0)}</td>${keys.map(k => `<td>${t.rsByVariant[k] == null ? '–' : rsc(t.rsByVariant[k])}<div class="mut" style="font-size:11px">${esc(t.exitByVariant[k])}</div></td>`).join('')}</tr>`).join('') + '</tbody></table></div>' : '';
+      $('#cOut').innerHTML = tbl('All strategy trades of the day', 'all') + tbl(`09:16 top ${+val('cTop') || 3} picks per side`, 'top3') + trades + `<p class="note">${c.notes.map(esc).join(' ')}</p>`;
+    } catch (e) { $('#cOut').innerHTML = `<p class="err">${esc(e.message)}</p>`; }
   };
 
   $('#lOpen').onclick = async () => {
@@ -630,7 +705,7 @@ async function renderAuto(el) {
       <ol class="steps">
         <li><b>09:16</b> - buys (on paper) an at-the-money <b>CALL</b> for each LONG pick and a <b>PUT</b> for each SHORT pick of the "after 09:15 candle" list (top ${r.picksPerSide} per side), ${r.lots} lot each, at the real NSE ask price.</li>
         <li><b>09:20</b> - the same for new picks from the "after 09:19 candle" list (stocks not already bought at 09:16).</li>
-        <li><b>Exit</b> - sold at the real bid price on the first candle that closes against the trade, when the stock hits the strategy stop, or at 15:15.</li>
+        <li><b>Exit</b> - sold at the real bid price when a candle closes beyond <b>${esc(r.exitLabel)}</b> against the trade (default for auto trading, set in <code>application.yml</code>), when the stock hits the strategy stop, or at 15:15.</li>
         <li>Leave the application running from before 09:05 IST. Positions are checked every minute. No real orders are ever sent.</li>
       </ol>
       <div class="toolbar"><button class="btn alt" id="aRun1">Enter 09:16 picks now</button><button class="btn alt" id="aRun5">Enter 09:20 picks now</button><button class="btn alt" id="aMon">Check exits now</button>

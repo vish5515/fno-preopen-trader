@@ -35,7 +35,7 @@ public class PaperService {
 
     public record SimRequest(String date, String symbol, String instrument, String action, Integer lots,
                              String entryTime, String exitMode, String exitTime, Double strike, Double slPct,
-                             Double tpPct, Double ivPct, Boolean save) {
+                             Double tpPct, Double ivPct, Boolean save, Integer emaPeriod, Integer emaTf) {
     }
 
     public record Step(String time, double spot, double premium, double pnlRs) {
@@ -55,7 +55,7 @@ public class PaperService {
     }
 
     public record StrategySummary(String date, int trades, int wins, int losses, double winRatePct, double totalRs,
-                                  double avgRs, double bestRs, double worstRs, double avgCapitalRs, double ivNote,
+                                  double avgRs, double bestRs, double worstRs, double avgCapitalRs, String exitLabel,
                                   List<StrategyRow> rows, List<String> notes) {
     }
 
@@ -111,6 +111,8 @@ public class PaperService {
         int lots = req.lots() == null || req.lots() < 1 ? 1 : req.lots();
         String entryTime = req.entryTime() == null || req.entryTime().isBlank() ? "09:16" : req.entryTime().trim();
         String mode = req.exitMode() == null ? "REVERSAL" : req.exitMode().toUpperCase();
+        StrategyEngine.ExitSpec emaSpec = StrategyEngine.ExitSpec.of("EMA", req.emaPeriod(), req.emaTf(),
+                new StrategyEngine.ExitSpec("EMA", props.emaPeriod(), props.emaTf()));
         double sl = req.slPct() == null ? 0 : req.slPct();
         double tp = req.tpPct() == null ? 0 : req.tpPct();
 
@@ -122,7 +124,7 @@ public class PaperService {
         if (i0 < 0) {
             throw new IllegalArgumentException("No candle closes at " + entryTime + " for " + symbol + " on " + date);
         }
-        double sigma = req.ivPct() != null && req.ivPct() > 0 ? req.ivPct() / 100.0 : prediction.annualVolatility(symbol);
+        double sigma = req.ivPct() != null && req.ivPct() > 0 ? req.ivPct() / 100.0 : prediction.annualVolatility(symbol, date);
         double spot0 = candles.get(i0).close();
         double strike = req.strike() != null && req.strike() > 0 ? req.strike() : OptionModel.atmStrike(spot0);
         LocalDate expiry = OptionModel.nextExpiry(date);
@@ -144,6 +146,7 @@ public class PaperService {
         List<Step> steps = new ArrayList<>();
         steps.add(new Step(entryTime, spot0, prem0, 0));
         boolean bullish = call == buy;
+        double[] emaArr = "EMA".equals(mode) ? Ema.series(candles, emaSpec.period(), emaSpec.tf()) : null;
         double exitPrem = prem0;
         double exitSpot = spot0;
         String exitLabel = entryTime;
@@ -185,6 +188,8 @@ public class PaperService {
                 px = tpLevel;
             } else if ("REVERSAL".equals(mode) && against >= props.reversalCandles()) {
                 why = "REVERSAL";
+            } else if (emaArr != null && !Double.isNaN(emaArr[j]) && (bullish ? c.close() < emaArr[j] : c.close() > emaArr[j])) {
+                why = "EMA_EXIT";
             } else if (fixedExit != null && !label.isBefore(fixedExit)) {
                 why = "TIME_EXIT";
             } else if (squareOff) {
@@ -229,16 +234,20 @@ public class PaperService {
 
     /** Runs every trade the opening-candle strategy took that day as a bought ATM call (long) / put (short). */
     public StrategySummary strategyTest(LocalDate date, Double slPct, Double tpPct) {
+        return strategyTest(date, slPct, tpPct, analysis.defaultExit());
+    }
+
+    public StrategySummary strategyTest(LocalDate date, Double slPct, Double tpPct, StrategyEngine.ExitSpec exit) {
         List<StrategyRow> rows = new ArrayList<>();
         List<String> notes = new ArrayList<>();
-        for (TradeSetup t : analysis.setups(date).setups()) {
+        for (TradeSetup t : analysis.setups(date, exit).setups()) {
             if (!"TRIGGERED".equals(t.status()) || t.exitTime() == null) {
                 continue;
             }
             boolean longSide = "BUY".equals(t.side());
             try {
                 SimResult r = simulate(new SimRequest(date.toString(), t.symbol(), longSide ? "CALL" : "PUT", "BUY", 1,
-                        t.slot(), "FIXED_TIME", t.exitTime(), null, slPct, tpPct, null, false));
+                        t.slot(), "FIXED_TIME", t.exitTime(), null, slPct, tpPct, null, false, null, null));
                 rows.add(new StrategyRow(t.symbol(), t.bias(), t.slot(), r.instrument(), r.strike(), r.entrySpot(),
                         r.entryPremium(), r.exitTime(), r.exitSpot(), r.exitPremium(), r.exitReason(), t.pnlPct(),
                         r.pnlRs(), r.pnlPct(), r.lotSize()));
@@ -257,7 +266,7 @@ public class PaperService {
                 rows.isEmpty() ? 0 : round(wins * 100.0 / rows.size()), round(total),
                 rows.isEmpty() ? 0 : round(total / rows.size()),
                 rows.stream().mapToDouble(StrategyRow::pnlRs).max().orElse(0),
-                rows.stream().mapToDouble(StrategyRow::pnlRs).min().orElse(0), round(capital), 0, rows, notes);
+                rows.stream().mapToDouble(StrategyRow::pnlRs).min().orElse(0), round(capital), exit.label(), rows, notes);
     }
 
     // ------------------------------------------------------------------ live paper positions

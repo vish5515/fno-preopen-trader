@@ -41,3 +41,10 @@ nse:
   # automatic paper trades (top picks at 09:16 / 09:20, real NSE option prices, no real orders)
   auto-paper-enabled: true
   auto-paper-lots: 1
+  # exit rule: REVERSAL = first candle against the trade, EMA = candle closes beyond the EMA (period; tf = 1 or 5 minute candles)
+  exit-mode: REVERSAL
+  ema-period: 9
+  ema-tf: 1
+  auto-paper-exit: EMA
+  auto-paper-ema-period: 9
+  auto-paper-ema-tf: 1
